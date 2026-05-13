@@ -37,6 +37,39 @@ add_executable(${CMAKE_PROJECT_NAME})
 # Add STM32CubeMX generated sources
 add_subdirectory(cmake/stm32cubemx)
 
+# ============================================================================
+# User Application Sources - 分层架构模块
+# ============================================================================
+
+# 电机驱动层 (Motor Driver Layer)
+set(USER_MOTOR_DRIVER_SRCS
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/motor_pwm_driver.c
+)
+
+# 通用模块 (Common Modules)
+set(USER_COMMON_SRCS
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/pid_controller.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/object_pool.c
+)
+
+# 电机控制层 (Motor Control Layer)
+set(USER_MOTOR_CONTROL_SRCS
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/motor_control.c
+)
+
+# 底盘控制层 (Chassis Control Layer)
+set(USER_CHASSIS_CONTROL_SRCS
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/chassis_control.c
+)
+
+# 合并所有用户源文件
+set(USER_APPLICATION_SRCS
+    ${USER_MOTOR_DRIVER_SRCS}
+    ${USER_COMMON_SRCS}
+    ${USER_MOTOR_CONTROL_SRCS}
+    ${USER_CHASSIS_CONTROL_SRCS}
+)
+
 # Link directories setup
 target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user defined library search paths
@@ -44,7 +77,7 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 
 # Add sources to executable
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
-    # Add user sources here
+    ${USER_APPLICATION_SRCS}
 )
 
 # Add include paths
@@ -66,3 +99,10 @@ target_link_libraries(${CMAKE_PROJECT_NAME}
 
     # Add user defined libraries
 )
+
+# Print build information
+message(STATUS "User application sources:")
+message(STATUS "  Motor Driver: ${USER_MOTOR_DRIVER_SRCS}")
+message(STATUS "  Common Modules: ${USER_COMMON_SRCS}")
+message(STATUS "  Motor Control: ${USER_MOTOR_CONTROL_SRCS}")
+message(STATUS "  Chassis Control: ${USER_CHASSIS_CONTROL_SRCS}")
