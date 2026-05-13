@@ -21,7 +21,8 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include "chassis_control.h"
+#include "motor_stepper_driver.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -42,20 +43,25 @@
 /* Private variables ---------------------------------------------------------*/
 
 /* USER CODE BEGIN PV */
-// 电机驱动实例
-static MotorDriver_t *left_motor_driver = NULL;
-static MotorDriver_t *right_motor_driver = NULL;
+// 步进电机驱动实例 (4个轮子)
+static MotorDriver_t *motor_fl = NULL; // Front Left
+static MotorDriver_t *motor_fr = NULL; // Front Right
+static MotorDriver_t *motor_bl = NULL; // Back Left
+static MotorDriver_t *motor_br = NULL; // Back Right
 
-// 电机控制器实例(带PID)
-static MotorController_t *left_motor_ctrl = NULL;
-static MotorController_t *right_motor_ctrl = NULL;
+// 电机控制器
+static MotorController_t *ctrl_fl = NULL;
+static MotorController_t *ctrl_fr = NULL;
+static MotorController_t *ctrl_bl = NULL;
+static MotorController_t *ctrl_br = NULL;
 
-// 底盘控制器实例
 static ChassisController_t *chassis_ctrl = NULL;
 
 // 定时器句柄声明(需要在stm32f1xx_hal_msp.c中定义)
 extern TIM_HandleTypeDef htim2;
 extern TIM_HandleTypeDef htim3;
+extern TIM_HandleTypeDef htim4;
+extern TIM_HandleTypeDef htim5;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -104,72 +110,41 @@ int main(void)
   // ========== 初始化对象池管理器 ==========
   ObjectPool_Init();
   
-  // ========== 分层架构初始化示例 ==========
+  // ========== 4路步进电机初始化示例 ==========
   
-  // 第1步: 配置电机PID参数
-  Motor_PID_Config_t motor_pid_cfg = {
-      .kp = 1.5f,           // 比例系数
-      .ki = 0.3f,           // 积分系数
-      .kd = 0.1f,           // 微分系数
-      .integral_limit = 500.0f  // 积分限幅
-  };
+  // 1. 配置步进电机参数 (假设是200步/圈, 16细分)
+  // 注意: 步进电机通常不需要PID速度闭环，除非你有编码器反馈
+  // 这里我们使用开环控制模式
   
-  // 第2步: 创建PWM电机驱动实例(硬件抽象层)
-  // 左电机: TIM2 CH1, PA0方向, PA1使能
-  left_motor_driver = PWM_Motor_Create(&htim2, TIM_CHANNEL_1,
-                                       GPIOA, GPIO_PIN_0,
-                                       GPIOA, GPIO_PIN_1,
-                                       1000);  // 最大PWM值
-  
-  // 右电机: TIM3 CH1, PA2方向, PA3使能
-  right_motor_driver = PWM_Motor_Create(&htim3, TIM_CHANNEL_1,
-                                        GPIOA, GPIO_PIN_2,
-                                        GPIOA, GPIO_PIN_3,
-                                        1000);
+  // FL: TIM2 CH1, PA0(DIR), PA1(EN/STEP depending on impl)
+  motor_fl = Stepper_Motor_Create(&htim2, TIM_CHANNEL_1, GPIOA, GPIO_PIN_0, GPIOA, GPIO_PIN_1, 200, 16);
+  // FR: TIM3 CH1, PA2, PA3
+  motor_fr = Stepper_Motor_Create(&htim3, TIM_CHANNEL_1, GPIOA, GPIO_PIN_2, GPIOA, GPIO_PIN_3, 200, 16);
+  // BL: TIM4 CH1, PB6, PB7
+  motor_bl = Stepper_Motor_Create(&htim4, TIM_CHANNEL_1, GPIOB, GPIO_PIN_6, GPIOB, GPIO_PIN_7, 200, 16);
+  // BR: TIM5 CH1, PB8, PB9
+  motor_br = Stepper_Motor_Create(&htim5, TIM_CHANNEL_1, GPIOB, GPIO_PIN_8, GPIOB, GPIO_PIN_9, 200, 16);
   
   // 检查创建是否成功
-  if (!left_motor_driver || !right_motor_driver) {
-      Error_Handler();  // 对象池已满或创建失败
+  if (!motor_fl || !motor_fr || !motor_bl || !motor_br) {
+      Error_Handler();
   }
   
-  // 第3步: 创建电机控制器(控制层,带PID闭环)
-  left_motor_ctrl = MotorController_Create(left_motor_driver, &motor_pid_cfg);
-  right_motor_ctrl = MotorController_Create(right_motor_driver, &motor_pid_cfg);
+  // 2. 创建控制器 (步进电机开环模式下, PID配置可以传NULL)
+  ctrl_fl = MotorController_Create(motor_fl, NULL); 
+  ctrl_fr = MotorController_Create(motor_fr, NULL);
+  ctrl_bl = MotorController_Create(motor_bl, NULL);
+  ctrl_br = MotorController_Create(motor_br, NULL);
   
-  if (!left_motor_ctrl || !right_motor_ctrl) {
-      Error_Handler();  // 对象池已满或创建失败
+  if (!ctrl_fl || !ctrl_fr || !ctrl_bl || !ctrl_br) {
+      Error_Handler();
   }
   
-  // 第4步: 配置底盘PID参数
-  Chassis_PID_Config_t chassis_vel_pid = {
-      .kp = 2.0f,
-      .ki = 0.5f,
-      .kd = 0.2f,
-      .integral_limit = 800.0f
-  };
-  
-  Chassis_PID_Config_t chassis_ang_pid = {
-      .kp = 3.0f,
-      .ki = 0.8f,
-      .kd = 0.3f,
-      .integral_limit = 600.0f
-  };
-  
-  // 第5步: 创建底盘控制器(应用层)
-  chassis_ctrl = ChassisController_Create(left_motor_ctrl, 
-                                         right_motor_ctrl,
-                                         &chassis_vel_pid,
-                                         &chassis_ang_pid);
-  
-  if (!chassis_ctrl) {
-      Error_Handler();  // 对象池已满或创建失败
-  }
-  
-  // 第6步: 使能底盘并开始运动
-  ChassisController_Enable(chassis_ctrl);
-  
-  // 示例: 前进,速度500
-  ChassisController_SetMotion(chassis_ctrl, CHASSIS_FORWARD, 500);
+  // 3. 使能所有电机
+  MotorController_Enable(ctrl_fl);
+  MotorController_Enable(ctrl_fr);
+  MotorController_Enable(ctrl_bl);
+  MotorController_Enable(ctrl_br);
   
   /* USER CODE END 2 */
 
@@ -181,131 +156,15 @@ int main(void)
 
     /* USER CODE BEGIN 3 */
     
-    // ========== 主循环中的更新逻辑 ==========
+    // ========== 主循环中的控制逻辑 ==========
     
-    // 这里需要获取编码器反馈的速度值
-    // 实际使用时需要从编码器读取并计算速度
-    int16_t left_feedback = 0;   // 从左编码器获取
-    int16_t right_feedback = 0;  // 从右编码器获取
+    // 示例: 让小车前进
+    // 步进电机的速度设置对应的是脉冲频率 (Steps per second or similar unit depending on driver impl)
+    MotorController_SetTargetSpeed(ctrl_fl, 500);
+    MotorController_SetTargetSpeed(ctrl_fr, 500);
+    MotorController_SetTargetSpeed(ctrl_bl, 500);
+    MotorController_SetTargetSpeed(ctrl_br, 500);
     
-    // 更新底盘控制(PID计算和电机输出)
-    ChassisController_Update(chassis_ctrl, left_feedback, right_feedback);
-    
-    // 控制周期(根据实际需求调整)
-    HAL_Delay(10);  // 10ms控制周期 = 100Hz
-    
-    // ========== 示例:动态改变运动模式 ==========
-    // 可以在这里添加状态机或遥控指令处理
-    // 例如:
-    // if (button_pressed) {
-    //     ChassisController_SetMotion(chassis_ctrl, CHASSIS_TURN_LEFT, 300);
-    // }
+    HAL_Delay(10);
   }
   /* USER CODE END 3 */
-}
-
-/**
-  * @brief System Clock Configuration
-  * @retval None
-  */
-void SystemClock_Config(void)
-{
-  RCC_OscInitTypeDef RCC_OscInitStruct = {0};
-  RCC_ClkInitTypeDef RCC_ClkInitStruct = {0};
-
-  /** Initializes the RCC Oscillators according to the specified parameters
-  * in the RCC_OscInitTypeDef structure.
-  */
-  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSE;
-  RCC_OscInitStruct.HSEState = RCC_HSE_ON;
-  RCC_OscInitStruct.HSEPredivValue = RCC_HSE_PREDIV_DIV1;
-  RCC_OscInitStruct.HSIState = RCC_HSI_ON;
-  RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
-  RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSE;
-  RCC_OscInitStruct.PLL.PLLMUL = RCC_PLL_MUL9;
-  if (HAL_RCC_OscConfig(&RCC_OscInitStruct) != HAL_OK)
-  {
-    Error_Handler();
-  }
-
-  /** Initializes the CPU, AHB and APB buses clocks
-  */
-  RCC_ClkInitStruct.ClockType = RCC_CLOCKTYPE_HCLK|RCC_CLOCKTYPE_SYSCLK
-                              |RCC_CLOCKTYPE_PCLK1|RCC_CLOCKTYPE_PCLK2;
-  RCC_ClkInitStruct.SYSCLKSource = RCC_SYSCLKSOURCE_PLLCLK;
-  RCC_ClkInitStruct.AHBCLKDivider = RCC_SYSCLK_DIV1;
-  RCC_ClkInitStruct.APB1CLKDivider = RCC_HCLK_DIV2;
-  RCC_ClkInitStruct.APB2CLKDivider = RCC_HCLK_DIV1;
-
-  if (HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_2) != HAL_OK)
-  {
-    Error_Handler();
-  }
-}
-
-/**
-  * @brief GPIO Initialization Function
-  * @param None
-  * @retval None
-  */
-static void MX_GPIO_Init(void)
-{
-  GPIO_InitTypeDef GPIO_InitStruct = {0};
-  /* USER CODE BEGIN MX_GPIO_Init_1 */
-
-  /* USER CODE END MX_GPIO_Init_1 */
-
-  /* GPIO Ports Clock Enable */
-  __HAL_RCC_GPIOC_CLK_ENABLE();
-  __HAL_RCC_GPIOD_CLK_ENABLE();
-  __HAL_RCC_GPIOA_CLK_ENABLE();
-
-  /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOC, GPIO_PIN_13, GPIO_PIN_RESET);
-
-  /*Configure GPIO pin : PC13 */
-  GPIO_InitStruct.Pin = GPIO_PIN_13;
-  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
-  GPIO_InitStruct.Pull = GPIO_NOPULL;
-  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
-  HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
-
-  /* USER CODE BEGIN MX_GPIO_Init_2 */
-
-  /* USER CODE END MX_GPIO_Init_2 */
-}
-
-/* USER CODE BEGIN 4 */
-
-/* USER CODE END 4 */
-
-/**
-  * @brief  This function is executed in case of error occurrence.
-  * @retval None
-  */
-void Error_Handler(void)
-{
-  /* USER CODE BEGIN Error_Handler_Debug */
-  /* User can add his own implementation to report the HAL error return state */
-  __disable_irq();
-  while (1)
-  {
-  }
-  /* USER CODE END Error_Handler_Debug */
-}
-#ifdef USE_FULL_ASSERT
-/**
-  * @brief  Reports the name of the source file and the source line number
-  *         where the assert_param error has occurred.
-  * @param  file: pointer to the source file name
-  * @param  line: assert_param error line source number
-  * @retval None
-  */
-void assert_failed(uint8_t *file, uint32_t line)
-{
-  /* USER CODE BEGIN 6 */
-  /* User can add his own implementation to report the file name and line number,
-     ex: printf("Wrong parameters value: file %s on line %d\r\n", file, line) */
-  /* USER CODE END 6 */
-}
-#endif /* USE_FULL_ASSERT */

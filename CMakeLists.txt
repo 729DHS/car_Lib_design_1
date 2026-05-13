@@ -44,12 +44,18 @@ add_subdirectory(cmake/stm32cubemx)
 # 电机驱动层 (Motor Driver Layer)
 set(USER_MOTOR_DRIVER_SRCS
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/motor_pwm_driver.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/motor_stepper_driver.c  # 新增步进电机支持
 )
 
 # 通用模块 (Common Modules)
 set(USER_COMMON_SRCS
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/pid_controller.c
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/object_pool.c
+)
+
+# 传感器层 (Sensor Layer)
+set(USER_SENSOR_SRCS
+    # ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/imu_mpu6050.c  # 后续添加
 )
 
 # 电机控制层 (Motor Control Layer)
