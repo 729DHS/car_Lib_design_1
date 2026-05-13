@@ -3,12 +3,15 @@
  * @author       : 729DHS   guo_114@outlook.com
  * @date         : 2026-05-13
  * @brief        : 电机控制层实现 - 带PID闭环控制
- * @version      : 1.0
+ * @version      : 3.0 (使用对象池管理)
  */
 
 #include "motor_control.h"
-#include <stdlib.h>
-#include <math.h>
+#include "object_pool.h"
+#include <string.h>
+
+// 静态实例数组
+static MotorController_t controller_instances[MAX_MOTOR_CONTROLLERS];
 
 MotorController_t* MotorController_Create(MotorDriver_t *driver, 
                                           const Motor_PID_Config_t *pid_config) {
@@ -16,10 +19,16 @@ MotorController_t* MotorController_Create(MotorDriver_t *driver,
         return NULL;
     }
     
-    MotorController_t *controller = (MotorController_t *)malloc(sizeof(MotorController_t));
-    if (!controller) {
-        return NULL;
+    // 从对象池分配槽位
+    uint8_t slot = MotorControllerPool_Allocate();
+    if (slot == 0xFF) {
+        return NULL;  // 池已满
     }
+    
+    MotorController_t *controller = &controller_instances[slot];
+    
+    // 清零结构体
+    memset(controller, 0, sizeof(MotorController_t));
     
     controller->driver = driver;
     controller->mode = MOTOR_CTRL_MODE_OPEN_LOOP;
@@ -48,7 +57,12 @@ MotorController_t* MotorController_Create(MotorDriver_t *driver,
 void MotorController_Destroy(MotorController_t *controller) {
     if (controller) {
         MotorController_Disable(controller);
-        free(controller);
+        
+        // 计算槽位索引并释放
+        uint8_t slot = (uint8_t)(controller - controller_instances);
+        if (slot < MAX_MOTOR_CONTROLLERS) {
+            MotorControllerPool_Free(slot);
+        }
     }
 }
 

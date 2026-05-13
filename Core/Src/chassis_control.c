@@ -3,11 +3,12 @@
  * @author       : 729DHS   guo_114@outlook.com
  * @date         : 2026-05-13
  * @brief        : 底盘控制层实现 - 小车运动控制
- * @version      : 1.0
+ * @version      : 3.0 (使用对象池管理)
  */
 
 #include "chassis_control.h"
-#include <stdlib.h>
+#include "object_pool.h"
+#include <string.h>
 #include <math.h>
 
 // 差速运动学解算(内部函数)
@@ -17,6 +18,9 @@ static void calculate_differential_drive(ChassisController_t *chassis,
                                         int16_t *left_speed,
                                         int16_t *right_speed);
 
+// 静态实例数组
+static ChassisController_t chassis_instances[MAX_CHASSIS_CTRL];
+
 ChassisController_t* ChassisController_Create(MotorController_t *left_motor,
                                               MotorController_t *right_motor,
                                               const Chassis_PID_Config_t *vel_pid_config,
@@ -25,10 +29,16 @@ ChassisController_t* ChassisController_Create(MotorController_t *left_motor,
         return NULL;
     }
     
-    ChassisController_t *chassis = (ChassisController_t *)malloc(sizeof(ChassisController_t));
-    if (!chassis) {
-        return NULL;
+    // 从对象池分配槽位
+    uint8_t slot = ChassisControllerPool_Allocate();
+    if (slot == 0xFF) {
+        return NULL;  // 池已满
     }
+    
+    ChassisController_t *chassis = &chassis_instances[slot];
+    
+    // 清零结构体
+    memset(chassis, 0, sizeof(ChassisController_t));
     
     chassis->left_motor = left_motor;
     chassis->right_motor = right_motor;
@@ -78,7 +88,12 @@ ChassisController_t* ChassisController_Create(MotorController_t *left_motor,
 void ChassisController_Destroy(ChassisController_t *chassis) {
     if (chassis) {
         ChassisController_Disable(chassis);
-        free(chassis);
+        
+        // 计算槽位索引并释放
+        uint8_t slot = (uint8_t)(chassis - chassis_instances);
+        if (slot < MAX_CHASSIS_CTRL) {
+            ChassisControllerPool_Free(slot);
+        }
     }
 }
 

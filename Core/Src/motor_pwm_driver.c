@@ -3,11 +3,12 @@
  * @author       : 729DHS   guo_114@outlook.com
  * @date         : 2026-05-13
  * @brief        : PWM电机驱动实现 - STM32 HAL库具体实现
- * @version      : 1.0
+ * @version      : 3.0 (使用对象池管理)
  */
 
 #include "motor_pwm_driver.h"
-#include <stdlib.h>
+#include "object_pool.h"
+#include <string.h>
 
 // 静态函数声明
 static MotorStatus_t pwm_motor_init(MotorDriver_t *driver);
@@ -119,14 +120,23 @@ static void pwm_motor_deinit(MotorDriver_t *driver) {
     }
 }
 
+// 静态实例数组
+static PWM_Motor_Driver_t driver_instances[MAX_MOTOR_DRIVERS];
+
 MotorDriver_t* PWM_Motor_Create(TIM_HandleTypeDef *htim, uint32_t channel,
                                  GPIO_TypeDef *dir_port, uint16_t dir_pin,
                                  GPIO_TypeDef *en_port, uint16_t en_pin,
                                  uint16_t max_pwm) {
-    PWM_Motor_Driver_t *driver = (PWM_Motor_Driver_t *)malloc(sizeof(PWM_Motor_Driver_t));
-    if (!driver) {
-        return NULL;
+    // 从对象池分配槽位
+    uint8_t slot = MotorDriverPool_Allocate();
+    if (slot == 0xFF) {
+        return NULL;  // 池已满
     }
+    
+    PWM_Motor_Driver_t *driver = &driver_instances[slot];
+    
+    // 清零结构体
+    memset(driver, 0, sizeof(PWM_Motor_Driver_t));
     
     // 配置参数
     driver->config.htim = htim;
@@ -153,6 +163,11 @@ MotorDriver_t* PWM_Motor_Create(TIM_HandleTypeDef *htim, uint32_t channel,
 void PWM_Motor_Destroy(MotorDriver_t *driver) {
     if (driver) {
         driver->deinit(driver);
-        free(driver);
+        
+        // 计算槽位索引并释放
+        uint8_t slot = (uint8_t)(driver - (MotorDriver_t*)driver_instances);
+        if (slot < MAX_MOTOR_DRIVERS) {
+            MotorDriverPool_Free(slot);
+        }
     }
 }

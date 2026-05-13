@@ -101,6 +101,9 @@ int main(void)
   MX_GPIO_Init();
   /* USER CODE BEGIN 2 */
   
+  // ========== 初始化对象池管理器 ==========
+  ObjectPool_Init();
+  
   // ========== 分层架构初始化示例 ==========
   
   // 第1步: 配置电机PID参数
@@ -124,9 +127,18 @@ int main(void)
                                         GPIOA, GPIO_PIN_3,
                                         1000);
   
+  // 检查创建是否成功
+  if (!left_motor_driver || !right_motor_driver) {
+      Error_Handler();  // 对象池已满或创建失败
+  }
+  
   // 第3步: 创建电机控制器(控制层,带PID闭环)
   left_motor_ctrl = MotorController_Create(left_motor_driver, &motor_pid_cfg);
   right_motor_ctrl = MotorController_Create(right_motor_driver, &motor_pid_cfg);
+  
+  if (!left_motor_ctrl || !right_motor_ctrl) {
+      Error_Handler();  // 对象池已满或创建失败
+  }
   
   // 第4步: 配置底盘PID参数
   Chassis_PID_Config_t chassis_vel_pid = {
@@ -148,6 +160,10 @@ int main(void)
                                          right_motor_ctrl,
                                          &chassis_vel_pid,
                                          &chassis_ang_pid);
+  
+  if (!chassis_ctrl) {
+      Error_Handler();  // 对象池已满或创建失败
+  }
   
   // 第6步: 使能底盘并开始运动
   ChassisController_Enable(chassis_ctrl);
